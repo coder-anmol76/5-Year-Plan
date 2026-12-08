@@ -215,6 +215,23 @@ nav.tabs{background:var(--glass);border-top:1px solid var(--glb)}
 .btn.alt{box-shadow:none}
 .modal{background:rgba(5,12,35,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .side,.brand{display:none}
+.cc{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(5,10,30,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.cc.on{display:flex;animation:vin .3s ease}
+.ccbox{width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:22px;padding:18px;background:light-dark(rgba(255,255,255,.92),rgba(14,20,40,.94));border:1px solid var(--glb);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.ccq{font:700 20px/1.25 "Inter Tight",sans-serif;padding:14px;border-radius:16px;color:#fff;background:linear-gradient(135deg,#0b5cff,#12b5e5);margin-bottom:12px}
+.cctime{display:grid;gap:6px;margin-bottom:12px;font-size:13px;color:var(--mute)}
+.cctime .tl{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.2em;gap:8px;align-items:center}
+.cctime .tl i{display:block;height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.cctime .tl i b{display:block;height:100%;border-radius:99px}
+.ccbox h3{font-size:20px;margin-bottom:2px}
+.ccrow{padding:10px 0;border-top:1px solid var(--line)}
+.ccrow .nm{font-weight:600;margin-bottom:6px}
+.ccrow .nm small{font-weight:500;color:var(--coral);margin-left:6px}
+.ccrow .opts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ccrow .opts button{border:1px solid var(--glb);background:var(--glass);border-radius:99px;padding:6px 11px;min-height:36px;font-size:13px}
+.ccrow .opts button.on{background:var(--deep);color:#fff;border-color:var(--deep)}
+.ccrow .opts .dn{background:var(--ok);color:#fff;border-color:var(--ok)}
+.ccrow input[type=time]{height:36px;border:1px solid var(--glb);border-radius:10px;background:var(--field);padding:0 8px;font-size:15px}
+.eta{font-weight:600}.eta.miss{color:var(--coral)}
 /* ===== Desktop layout ===== */
 @media(min-width:1000px){
  body{padding-bottom:0;padding-left:276px}
@@ -306,6 +323,8 @@ nav.tabs{background:var(--glass);border-top:1px solid var(--glb)}
     <div class="card" id="list"></div>
     <p class="swipehint">Swipe right to complete · swipe left to delete</p>
     <button class="btn alt" id="carry" style="width:100%;font-size:14px">↪ Carry over pending tasks (last 7 days)</button>
+    <button class="btn alt" id="checkBtn" style="width:100%;font-size:14px;margin-top:8px">🎯 Commitment check — set ETAs</button>
+    <button class="btn" id="remBtn" style="width:100%;font-size:14px;margin-top:8px" hidden>🔔 Turn on reminders</button>
    </div>
    <aside class="side" id="side"></aside>
   </section>
@@ -348,6 +367,7 @@ nav.tabs{background:var(--glass);border-top:1px solid var(--glb)}
     </div>
     <div class="kpis" id="kpis"></div>
     <div class="insight" id="insight"></div>
+    <div class="card"><h3 style="font-size:17px;margin-bottom:6px">Time vs progress · 5-year plan</h3><div id="tvp"></div><p class="note" id="tvpNote" style="margin:6px 0 0"></p></div>
     <div class="card"><h3 style="font-size:17px;margin-bottom:4px">Consistency · last 16 weeks</h3><p class="note" style="margin:0 0 10px">Each square is a day — darker means more tasks completed.</p><div class="heatw"><div class="heat" id="heat"></div></div><div class="hleg">Less <i style="opacity:.12"></i><i style="opacity:.35"></i><i style="opacity:.6"></i><i style="opacity:1"></i> More</div></div>
     <div class="card"><h3 style="font-size:17px;margin-bottom:10px">Daily tasks (green = completed)</h3><div class="cols" id="cols"></div><div class="xl" id="xl"></div></div>
     <div class="card"><h3 style="font-size:17px;margin-bottom:6px">By category</h3><div id="catb"></div></div>
@@ -380,6 +400,14 @@ nav.tabs{background:var(--glass);border-top:1px solid var(--glb)}
   <button data-v="plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M7 19h6a4 4 0 0 0 0-8h-2a4 4 0 0 1 0-8h6"/></svg>5-Year Plan</button>
 </nav>
 
+<div class="cc" id="cc" role="dialog" aria-modal="true"><div class="ccbox">
+  <div class="ccq" id="ccQ"></div>
+  <div class="cctime" id="ccTime"></div>
+  <h3 id="ccH">Commitment check</h3>
+  <p class="note" id="ccSub" style="margin:0 0 8px"></p>
+  <div id="ccList"></div>
+  <div class="acts" id="ccActs"></div>
+</div></div>
 <div class="toast" id="toast"><span id="toastT"></span><button id="toastU">Undo</button></div>
 <canvas id="fx" hidden></canvas>
 <div class="modal" id="modal"><div class="sheet"><h3 id="mdT"></h3><div id="mdB"></div><div class="acts" id="mdA"></div></div></div>
@@ -503,6 +531,9 @@ async function init(){
   window.addEventListener("online",()=>{syncStatus();push();pull()});window.addEventListener("offline",syncStatus);
   setInterval(()=>{if(document.visibilityState==="visible")pull()},20000);
 }
+setTimeout(()=>{remState();openCheck(false)},2500);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")setTimeout(()=>openCheck(false),1500)});
+setInterval(()=>{if(document.visibilityState==="visible"&&!$("cc").classList.contains("on"))openCheck(false)},10*60*1000);
 
 /* ---------- today ---------- */
 let cur=TODAY();
@@ -523,12 +554,102 @@ function taskHTML(t,day){
    <span class="tag"><i class="dot" style="background:${c.c}"></i>${c.n}</span>
    <span class="${t.pri==="H"?"pri-H":""}">${PRI[t.pri]||""}</span>
    ${t.from?`<span>↪ from ${esc(t.from.slice(8))}/${esc(t.from.slice(5,7))}</span>`:""}
-   ${g?`<span>🎯 ${esc(g.length>34?g.slice(0,32)+"…":g)}</span>`:""}</div></div>
+   ${g?`<span>🎯 ${esc(g.length>34?g.slice(0,32)+"…":g)}</span>`:""}
+   ${t.eta&&t.etaDay===day&&!t.done?`<span class="eta ${etaMissed(t,day)?"miss":""}">⏱ ${etaMissed(t,day)?"ETA missed ":"ETA "}${fmt12(t.eta)}</span>`:""}</div></div>
   <button class="del" data-act="del" data-d="${day}" data-id="${esc(t.id)}" aria-label="Delete">✕</button></div>`;
 }
 function sortT(a){const o={H:0,M:1,L:2};return a.slice().sort((x,y)=>(x.done-y.done)||(o[x.pri]-o[y.pri]))}
 let fresh=null,popId=null;
-const QUOTES=["Small steps every day beat big plans someday.","Consistency compounds — today's hour is next year's skill.","Finish one thing before you start the next.","You don't need more time, you need fewer distractions.","The plan works only if you work the plan.","Progress over perfection.","One query, one chart, one step closer to the goal.","Hard days count double.","Be the analyst of your own life — measure, learn, improve.","Done is better than perfect.","Your future job title is built on today's to-do list.","Show up on Sunday too."];
+const nowHM=()=>{const d=new Date();return pad(d.getHours())+":"+pad(d.getMinutes())};
+const fmt12=hm=>{let[h,m]=hm.split(":").map(Number);const ap=h>=12?"PM":"AM";h=h%12||12;return h+":"+pad(m)+" "+ap};
+const addMin=(hm,n)=>{let[h,m]=hm.split(":").map(Number);let t=Math.min(23*60+59,h*60+m+n);return pad(Math.floor(t/60))+":"+pad(t%60)};
+function etaMissed(t,day){return !t.done&&t.eta&&t.etaDay===day&&(day<TODAY()||(day===TODAY()&&t.eta<nowHM()))}
+function etaOk(t){const d=TODAY();return t.done||(t.eta&&t.etaDay===d&&t.eta>=nowHM())}
+function timeLeft(){ // 5-year window Dec 2026 → Dec 2031
+  const a=parse("2026-12-01"),b=parse("2031-12-31"),n=parse(TODAY());
+  const tp=Math.min(100,Math.max(0,(n-a)/(b-a)*100));
+  let all=0,dn=0;for(const y of plan().years)for(const h of y.halves)for(const m of h.items){all++;if(m.done)dn++}
+  const daysLeft=Math.max(0,Math.round((b-n)/864e5));
+  return{tp,pp:all?dn/all*100:0,daysLeft};
+}
+let ccShownAt=0;
+function needCheck(){
+  const h=new Date().getHours()*60+new Date().getMinutes();
+  if(h<9*60||h>23*60+30)return false;
+  const L=S.days[TODAY()]||[];
+  if(!L.length)return h>=10*60;
+  return L.some(t=>!etaOk(t));
+}
+function openCheck(force){
+  if(!force&&(!needCheck()||Date.now()-ccShownAt<5*60*1000))return;
+  ccShownAt=Date.now();renderCheck();$("cc").classList.add("on");
+}
+function renderCheck(){
+  const d=TODAY(),L=S.days[d]||[],pend=L.filter(t=>!t.done),now=nowHM(),late=now>="23:00",tl=timeLeft();
+  const doy=Math.floor((parse(d)-new Date(parse(d).getFullYear(),0,0))/864e5);
+  $("ccQ").textContent="“"+QUOTES[doy%8]+"”";
+  let tg=null;for(const x of TARGETS)if(x[1]>=d){tg=x;break}
+  $("ccTime").innerHTML=`<div class="tl"><span>Time gone</span><i><b style="width:${tl.tp.toFixed(1)}%;background:var(--coral)"></b></i><span>${Math.round(tl.tp)}%</span></div>
+   <div class="tl"><span>Plan done</span><i><b style="width:${tl.pp.toFixed(1)}%;background:var(--ok)"></b></i><span>${Math.round(tl.pp)}%</span></div>
+   <div>⏳ <b>${tl.daysLeft.toLocaleString("en-IN")} days</b> left in your 5-year plan${tg?` · <b>${esc(tg[0])}</b> in ${Math.max(0,Math.round((parse(tg[1])-parse(d))/864e5))} days`:""}</div>`;
+  if(!L.length){
+    $("ccH").textContent="Aaj ka plan kahan hai, Anmol?";$("ccSub").textContent="Bina plan ka din = wasted din. Abhi 2–3 kaam daalo.";$("ccList").innerHTML="";
+    $("ccActs").innerHTML=`<button class="btn" id="ccAdd" style="flex:1">+ Add today's tasks</button>`;
+    $("ccAdd").onclick=()=>{$("cc").classList.remove("on");cur=TODAY();show("today");setTimeout(()=>$("tText").focus(),100)};return;
+  }
+  if(!pend.length){
+    $("ccH").textContent="🔥 Aaj ke saare kaam done!";$("ccSub").textContent="Promise kept. Kal bhi aise hi.";$("ccList").innerHTML="";
+    $("ccActs").innerHTML=`<button class="btn" id="ccOk" style="flex:1">Close</button>`;$("ccOk").onclick=()=>$("cc").classList.remove("on");return;
+  }
+  $("ccH").textContent=late?`🌙 ${pend.length} kaam bache — carry over karo`:`${pend.length} kaam pending — kab tak karoge?`;
+  $("ccSub").textContent=late?"Neend bhi zaroori hai. Kal pehle yahi karna.":"Har kaam ke liye ETA do ya Done dabao. Bina promise ke ye band nahi hoga.";
+  const quick=[["+1h",60],["+2h",120],["+3h",180]];
+  $("ccList").innerHTML=pend.map(t=>{const miss=etaMissed(t,d);
+    return `<div class="ccrow"><div class="nm">${esc(t.t)}${miss?`<small>ETA ${fmt12(t.eta)} missed</small>`:""}</div>
+    <div class="opts">${late?"":quick.map(q=>`<button data-eta="${addMin(now,q[1])}" data-id="${esc(t.id)}" class="${t.eta===addMin(now,q[1])?"on":""}">${q[0]}</button>`).join("")+`<input type="time" data-etai="${esc(t.id)}" value="${t.etaDay===d&&t.eta>=now?t.eta:""}" aria-label="ETA">`}
+    <button class="dn" data-done="${esc(t.id)}">✓ Done</button></div></div>`}).join("");
+  const ok=pend.every(t=>etaOk(t));
+  $("ccActs").innerHTML=late?`<button class="btn" id="ccCarry" style="flex:1">↪ Move to tomorrow & sleep</button>`:`<button class="btn" id="ccOk" style="flex:1" ${ok?"":"disabled"}>${ok?"Promise locked 🔒":"Set an ETA for every task"}</button>`;
+  if(late)$("ccCarry").onclick=()=>{const tm=addD(d,1);const Ld=S.days[d];const mv=Ld.filter(t=>!t.done);S.days[d]=Ld.filter(t=>t.done);if(!S.days[d].length)delete S.days[d];
+    mv.forEach(t=>{t.from=t.from||d;delete t.eta;delete t.etaDay});(S.days[tm]=S.days[tm]||[]).push(...mv);saveDay(d);saveDay(tm);$("cc").classList.remove("on");renderAll();toast("Moved to tomorrow. Good night, Anmol 🌙")};
+  else $("ccOk").onclick=()=>{$("cc").classList.remove("on");toast("ETA set. Ab kaam pe lag jao 💪")};
+}
+$("ccList").addEventListener("click",e=>{
+  const b=e.target.closest("[data-eta],[data-done]");if(!b)return;const d=TODAY(),L=S.days[d]||[];
+  const t=L.find(x=>x.id===(b.dataset.id||b.dataset.done));if(!t)return;
+  if(b.dataset.done){t.done=true;t.doneAt=Date.now();popId=t.id;if(L.every(x=>x.done)){confetti()}}
+  else{t.eta=b.dataset.eta;t.etaDay=d;t.etaSetAt=Date.now()}
+  saveDay(d);renderAll();renderCheck();
+});
+$("ccList").addEventListener("change",e=>{const i=e.target.closest("[data-etai]");if(!i||!i.value)return;const d=TODAY(),t=(S.days[d]||[]).find(x=>x.id===i.dataset.etai);if(!t)return;
+  if(i.value<nowHM()){toast("ETA future mein hona chahiye");return}t.eta=i.value;t.etaDay=d;t.etaSetAt=Date.now();saveDay(d);renderAll();renderCheck()});
+$("checkBtn").onclick=()=>openCheck(true);
+function promises(days){let kept=0,due=0;const now=nowHM(),td=TODAY();
+  for(const d of days)for(const t of S.days[d]||[]){if(!t.eta||t.etaDay!==d)continue;
+    const dl=new Date(parse(d).getTime()+(+t.eta.slice(0,2))*36e5+(+t.eta.slice(3))*6e4).getTime();
+    if(t.done&&t.doneAt){due++;if(t.doneAt<=dl+5*6e4)kept++}else if(d<td||(d===td&&t.eta<now))due++}
+  return{kept,due};}
+/* reminders (web push) */
+const VAPID="BBQjUIwNJVD3irWSH7fGwPdgHi_NJmuMw9P1yMXCITyOPpn9F1Xm8YP0QmAqcAlWjaawvmGUPoDvn1_oob7_SRo";
+const b64u=s=>{const p="=".repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+async function remState(){
+  const btn=$("remBtn");if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){btn.hidden=true;return}
+  try{const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();
+    btn.hidden=!!(sub&&Notification.permission==="granted");
+    if(sub&&sb&&key&&Notification.permission==="granted"){const last=+(localStorage.getItem("planner-push-sync")||0);if(Date.now()-last>864e5){await sb.rpc("planner_push_sub",{p_token:key,p_sub:sub.toJSON()});localStorage.setItem("planner-push-sync",Date.now())}}
+  }catch(e){}
+}
+$("remBtn").onclick=async()=>{
+  if(!sb||!key){toast("Open your sync link once first");return}
+  try{const p=await Notification.requestPermission();if(p!=="granted"){toast("Notifications blocked — allow them in Chrome site settings");return}
+    const reg=await navigator.serviceWorker.ready;let sub=await reg.pushManager.getSubscription();
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(VAPID)});
+    const{error}=await sb.rpc("planner_push_sub",{p_token:key,p_sub:sub.toJSON()});if(error)throw error;
+    localStorage.setItem("planner-push-sync",Date.now());$("remBtn").hidden=true;
+    toast("🔔 Reminders on: 1 PM, 8 PM, 10 PM, 11:15 PM + missed ETAs");
+  }catch(e){toast("Couldn't turn on reminders — try again")}
+};
+const QUOTES=["Ek hi life hai. Aaj ka din wapas nahi aayega.","Time limited hai, excuses unlimited.","Jo aaj tala, wo 2027 ka goal tala.","Mood ka wait mat karo — discipline mood ka baap hai.","Future Anmol ya shukriya bolega ya pachhtayega. Aaj decide karo.","5 saal fast nikal jaate hain. Aaj ka ek ghanta kal ki job hai.","Tum thake nahi ho, distract ho. 25 minute — bas shuru karo.","Comfort zone mein kuch nahi ugta.","Small steps every day beat big plans someday.","Consistency compounds — today's hour is next year's skill.","Done is better than perfect.","Be the analyst of your own life — measure, learn, improve."];
 const TARGETS=[["Data Analyst @ 7 LPA","2027-06-30"],["Data Scientist","2028-10-31"],["Senior Data Scientist","2029-12-31"],["UPSC Prelims","2030-05-31"],["UPSC Final","2031-12-31"]];
 function renderSide(){
   if(!matchMedia("(min-width:1000px)").matches){$("side").innerHTML="";return}
@@ -723,7 +844,11 @@ function renderDash(){renderExtras();
   $("kpis").innerHTML=`<div class="kpi hero"><b>${pct}%</b><span>Completion rate (${dn} / ${tot} tasks)</span></div>
    <div class="kpi"><b>${dn}</b><span>Completed</span></div>
    <div class="kpi"><b>${tot-dn}</b><span>Pending / missed</span></div>
-   <div class="kpi"><b>${streak()}🔥</b><span>Current streak (best ${best()})</span></div>`;
+   <div class="kpi"><b>${streak()}🔥</b><span>Current streak (best ${best()})</span></div>
+   ${(()=>{const p=promises(days);return `<div class="kpi"><b>${p.due?Math.round(p.kept/p.due*100)+"%":"—"}</b><span>Promises kept (${p.kept}/${p.due} ETAs)</span></div>`})()}`;
+  {const tl=timeLeft();
+   $("tvp").innerHTML=hrow("Time gone","var(--coral)",tl.tp,100,Math.round(tl.tp)+"%")+hrow("Plan done","var(--ok)",tl.pp,100,Math.round(tl.pp)+"%");
+   $("tvpNote").textContent=tl.pp>=tl.tp?"You're ahead of the clock — keep it that way.":tl.tp-tl.pp<1?`The clock has started. ${tl.daysLeft.toLocaleString("en-IN")} days left — every milestone you tick keeps you ahead.`:`Clock is ahead of you by ${Math.round(tl.tp-tl.pp)} points. ${tl.daysLeft.toLocaleString("en-IN")} days left — tick milestones in 5-Year Plan.`}
   // insights
   const ins=[];
   if(!tot)ins.push("No data yet. Start logging tasks today — real insights appear after about a week.");
