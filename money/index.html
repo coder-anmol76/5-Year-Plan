@@ -144,7 +144,7 @@ nav.tabs button.on{color:var(--deep)}
 /* sheet */
 .modal{position:fixed;inset:0;background:rgba(5,12,35,.4);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center;z-index:20}
 .modal.on{display:flex}
-.sheet{background:var(--glass);border:1px solid var(--glb);width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));display:grid;gap:10px;animation:up .25s ease}
+.sheet{background:light-dark(rgba(255,255,255,.9),rgba(16,24,44,.92));border:1px solid var(--glb);width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));display:grid;gap:10px;animation:up .25s ease}
 @keyframes up{from{transform:translateY(30px);opacity:0}}
 .sheet h3{font-size:20px}
 .amtin{font:700 34px "Inter Tight",sans-serif;height:60px;text-align:center}
@@ -203,7 +203,7 @@ nav.tabs button.on{color:var(--deep)}
     </div>
     <div>
       <div class="card"><div class="sec"><h3>Salary-day checklist</h3><span id="ckTxt"></span></div><div id="checklist"></div>
-        <p class="note">Tick each one when it's done. Optional items (like Claude) can be skipped for a month — the money goes to your emergency fund.</p></div>
+        <p class="note">Tick each one when it's done. Optional items (like Claude) can be skipped for a month — you choose where that money goes.</p></div>
       <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">
         <div class="kpi"><b class="num" id="kEf">₹0</b><span>Emergency fund</span></div>
         <div class="kpi"><b class="num" id="kSip">₹0</b><span>Total in SIP</span></div>
@@ -391,31 +391,36 @@ async function pull(){
 }
 
 /* ---------- money math ---------- */
+const MOVE={pocket:"Pocket money",home:"Send home",ef:"Emergency fund",sip:"SIP",free:"Not decided"};
+function moved(m){const mv={},src={};
+  for(const it of m.plan){const st=m.st[it.id]||{};if(!st.skip)continue;const to=MOVE[st.to]?st.to:"ef";
+    if(to==="free")continue;mv[to]=(mv[to]||0)+it.amt;(src[to]=src[to]||[]).push(it)}
+  return{mv,src};}
+function firstOf(m,kind){return m.plan.find(i=>i.kind===kind&&!(m.st[i.id]||{}).skip)}
 function calc(ym){
-  const m=view(ym),out={salary:m.salary,byKind:{},planned:0,skipped:0,pocketBudget:0,spentPocket:0,spentEf:0,cat:{}};
+  const m=view(ym),{mv}=moved(m),out={salary:m.salary,byKind:{},planned:0,skipped:0,moved:mv,pocketBudget:0,spentPocket:0,spentEf:0,cat:{}};
   for(const it of m.plan){
     const st=m.st[it.id]||{};
     if(st.skip){out.skipped+=it.amt;continue}
     out.planned+=it.amt;out.byKind[it.kind]=(out.byKind[it.kind]||0)+it.amt;
     if(it.kind==="pocket")out.pocketBudget+=it.amt;
   }
+  for(const k in mv){out.planned+=mv[k];out.byKind[k]=(out.byKind[k]||0)+mv[k];if(k==="pocket")out.pocketBudget+=mv[k]}
   for(const e of m.exp){if(e.from==="ef")out.spentEf+=e.amt;else{out.spentPocket+=e.amt;out.cat[e.cat]=(out.cat[e.cat]||0)+e.amt}}
-  out.unalloc=m.salary-out.planned-out.skipped;
-  out.saved=0;for(const it of m.plan){const st=m.st[it.id]||{};if(st.done&&!st.skip&&(it.kind==="sip"||it.kind==="ef"))out.saved+=it.amt}
-  out.saved+=out.skipped;
+  out.unalloc=m.salary-out.planned;
+  out.saved=0;out.home=0;
+  for(const k of ["sip","ef","home"]){const t=firstOf(m,k);
+    const done=m.plan.filter(i=>i.kind===k&&!(m.st[i.id]||{}).skip&&(m.st[i.id]||{}).done).reduce((a,b)=>a+b.amt,0)+(t&&(m.st[t.id]||{}).done?(mv[k]||0):0);
+    if(k==="home")out.home=done;else{out.saved+=done;out["done_"+k]=done}}
   return out;
 }
 function totals(){
   const s=set();let ef=s.efStart||0,sip=s.sipStart||0;const sipBy={};
   for(const ym of Object.keys(S.months).sort()){
-    const m=S.months[ym];
-    for(const it of m.plan){const st=m.st[it.id]||{};
-      if(st.skip&&it.optional){ef+=it.amt;continue}
-      if(!st.done||st.skip)continue;
-      if(it.kind==="ef")ef+=it.amt;
-      if(it.kind==="sip"){sip+=it.amt;sipBy[ym]=(sipBy[ym]||0)+it.amt}}
+    const m=S.months[ym],c=calc(ym);
+    ef+=c.done_ef||0;sip+=c.done_sip||0;if(c.done_sip)sipBy[ym]=c.done_sip;
     for(const e of m.exp)if(e.from==="ef")ef-=e.amt;
-    const c=calc(ym);if(c.spentPocket>c.pocketBudget)ef-=c.spentPocket-c.pocketBudget;
+    if(c.spentPocket>c.pocketBudget)ef-=c.spentPocket-c.pocketBudget;
   }
   return{ef,sip,sipBy};
 }
@@ -433,18 +438,22 @@ function renderMonth(){
   $("perDay").textContent=dl?rs(Math.max(0,left)/dl):"—";
   $("salTxt").textContent=rs(c.salary);
   const parts=["bill","home","sip","ef","pocket","other"].filter(k=>c.byKind[k]);
-  $("split").innerHTML=parts.map(k=>`<i style="width:${(c.byKind[k]/Math.max(c.salary,1)*100).toFixed(2)}%;background:${KIND[k].c}" title="${KIND[k].n}"></i>`).join("")+(c.skipped?`<i style="width:${(c.skipped/c.salary*100).toFixed(2)}%;background:repeating-linear-gradient(45deg,#0e9f77 0 4px,#34d399 4px 8px)" title="Skipped → emergency"></i>`:"");
-  $("splitLeg").innerHTML=parts.map(k=>`<span><i class="dot" style="background:${KIND[k].c}"></i>${KIND[k].n} ${rs(c.byKind[k])}</span>`).join("")+(c.skipped?`<span><i class="dot" style="background:#34d399"></i>Skipped → emergency ${rs(c.skipped)}</span>`:"");
-  $("unalloc").innerHTML=c.unalloc===0?"Every rupee has a job ✓":c.unalloc>0?`<b>${rs(c.unalloc)}</b> not planned yet — add it to savings in Plan.`:`<b style="color:var(--coral)">Plan is ${rs(-c.unalloc)} more than salary</b> — reduce something in Plan.`;
+  $("split").innerHTML=parts.map(k=>`<i style="width:${(c.byKind[k]/Math.max(c.salary,1)*100).toFixed(2)}%;background:${KIND[k].c}" title="${KIND[k].n}"></i>`).join("");
+  $("splitLeg").innerHTML=parts.map(k=>`<span><i class="dot" style="background:${KIND[k].c}"></i>${KIND[k].n} ${rs(c.byKind[k])}</span>`).join("");
+  $("unalloc").innerHTML=c.unalloc===0?"Every rupee has a job ✓":c.unalloc>0?(m.plan.some(i=>(m.st[i.id]||{}).skip&&(m.st[i.id]||{}).to==="free")?`<b>${rs(c.unalloc)}</b> kept aside from a skipped item — tap <b>Change</b> on it when you decide.`:`<b>${rs(c.unalloc)}</b> not planned yet — add it to savings in Plan.`):`<b style="color:var(--coral)">Plan is ${rs(-c.unalloc)} more than salary</b> — reduce something in Plan.`;
   // checklist
   const sipDay=set().sipDay||5;
+  const mvv=moved(m);
   $("checklist").innerHTML=m.plan.map(it=>{const st=m.st[it.id]||{},k=KIND[it.kind]||KIND.other;
-    const sub=it.kind==="sip"?`Due on the ${sipDay}th`:it.kind==="pocket"?"Spend tracker below":k.n;
+    const tgt=firstOf(m,it.kind),extra=tgt&&tgt.id===it.id?(mvv.mv[it.kind]||0):0,from=extra?mvv.src[it.kind].map(x=>x.name.split(" ")[0]).join(", "):"";
+    let sub=it.kind==="sip"?`Due on the ${sipDay}th`:it.kind==="pocket"?"Spend tracker below":k.n;
+    if(extra)sub=`${rs(it.amt)} + ${rs(extra)} from ${from}`;
+    if(st.skip)sub=(st.to==="free"?"Skipped · money not assigned yet":"Skipped → "+MOVE[MOVE[st.to]?st.to:"ef"]);
     return `<div class="it ${st.done&&!st.skip?"done":""} ${st.skip?"skip":""}">
       <button class="chk" data-ck="${esc(it.id)}" aria-label="Mark done" ${st.skip?"disabled":""}>${st.done&&!st.skip?"✓":""}</button>
       <div class="nm">${esc(it.name)}${it.optional?'<span class="tag">optional</span>':""}<small>${esc(sub)}</small></div>
-      <span class="amt">${rs(it.amt)}</span>
-      ${it.optional?`<button class="pill ${st.skip?"on":""}" data-skip="${esc(it.id)}">${st.skip?"Skipped":"Skip"}</button>`:""}</div>`}).join("");
+      <span class="amt">${rs(it.amt+extra)}</span>
+      ${it.optional?`<button class="pill ${st.skip?"on":""}" data-skip="${esc(it.id)}">${st.skip?"Change":"Skip"}</button>`:""}</div>`}).join("");
   const doneN=m.plan.filter(it=>(m.st[it.id]||{}).done||(m.st[it.id]||{}).skip).length;
   $("ckTxt").textContent=doneN+" / "+m.plan.length;
   // expenses
@@ -461,7 +470,7 @@ $("checklist").addEventListener("click",e=>{
   const b=e.target.closest("[data-ck],[data-skip]");if(!b)return;
   const m=month(cur,true),id=b.dataset.ck||b.dataset.skip,st=m.st[id]=m.st[id]||{};
   if(b.dataset.ck){st.done=!st.done;if(st.done&&navigator.vibrate)try{navigator.vibrate(15)}catch(x){}}
-  else{st.skip=!st.skip;if(st.skip){st.done=false;toast("Claude skipped — "+rs((m.plan.find(i=>i.id===id)||{}).amt||0)+" goes to emergency fund")}}
+  else{skipSheet(id);return}
   writeDoc("x-"+cur);renderAll();
 });
 $("exList").addEventListener("click",e=>{
@@ -490,6 +499,18 @@ function openAdd(){
     writeDoc("x-"+ym);closeSheet();cur=ym;show("month");
     const c=calc(ym);if(c.spentPocket>c.pocketBudget)toast("Over pocket budget by "+rs(c.spentPocket-c.pocketBudget)+" — it'll come from savings");else toast("Saved · "+rs(c.pocketBudget-c.spentPocket)+" pocket money left")};
   $("xOk").onclick=ok;$("xAmt").addEventListener("keydown",e=>{if(e.key==="Enter")ok()});
+}
+function skipSheet(id){
+  const m=month(cur,true),it=m.plan.find(i=>i.id===id),st=m.st[id]=m.st[id]||{};if(!it)return;
+  const opts=[["pocket","🛍️","Pocket money","Spend it this month"],["home","🏠","Send home","Add it to this month's home transfer"],["ef","🛟","Emergency fund","Keep it safe"],["sip","📈","SIP","Invest it this month"],["free","⏳","Decide later","Leave it unassigned for now"]];
+  $("sheet").innerHTML=`<h3>Skip ${esc(it.name)} this month?</h3><p class="note" style="font-size:15px;margin:0">Where should the <b>${rs(it.amt)}</b> go instead?</p>
+   <div style="display:grid;gap:8px">${opts.map(o=>`<button class="btn alt" data-to="${o[0]}" style="height:auto;padding:10px 14px;text-align:left;display:flex;gap:12px;align-items:center;${st.skip&&(st.to||"ef")===o[0]?"outline:2px solid var(--deep)":""}"><span style="font-size:22px">${o[1]}</span><span><b>${o[2]}</b><br><small style="color:var(--mute);font-weight:400">${o[3]}</small></span></button>`).join("")}</div>
+   <div class="acts">${st.skip?'<button class="btn alt" id="sUndo">Don\'t skip</button>':""}<button class="btn alt" id="sNo">Cancel</button></div>`;
+  $("modal").classList.add("on");
+  $("sheet").querySelectorAll("[data-to]").forEach(b=>b.onclick=()=>{st.skip=true;st.done=false;st.to=b.dataset.to;writeDoc("x-"+cur);closeSheet();renderAll();
+    toast(b.dataset.to==="free"?rs(it.amt)+" kept aside — decide later":rs(it.amt)+" moved to "+MOVE[b.dataset.to])});
+  $("sNo").onclick=closeSheet;
+  if(st.skip)$("sUndo").onclick=()=>{st.skip=false;delete st.to;writeDoc("x-"+cur);closeSheet();renderAll();toast(esc(it.name)+" back on")};
 }
 function closeSheet(){$("modal").classList.remove("on")}
 $("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeSheet()});
@@ -521,7 +542,7 @@ function calcSip(){
 function hrow(l,c,v,mx,r){return `<div class="hrow"><span>${l}</span><div class="hb"><i style="width:${mx?Math.round(v/mx*100):0}%;background:${c}"></i></div><span class="n">${r}</span></div>`}
 function renderIns(){
   const ms=Object.keys(S.months).sort();let home=0,saved=0,spent=0,sal=0;
-  const rows=ms.map(ym=>{const m=S.months[ym],c=calc(ym);const h=m.plan.filter(i=>i.kind==="home"&&(m.st[i.id]||{}).done).reduce((a,b)=>a+b.amt,0);
+  const rows=ms.map(ym=>{const m=S.months[ym],c=calc(ym);const h=c.home;
     home+=h;saved+=c.saved;spent+=c.spentPocket+c.spentEf;sal+=c.salary;return{ym,c,h}});
   const rate=sal?Math.round(saved/sal*100):0;
   $("iK").innerHTML=`<div class="kpi"><b class="num">${rs(home)}</b><span>Sent home (ticked)</span></div><div class="kpi"><b class="num">${rs(saved)}</b><span>Saved (SIP + emergency)</span></div><div class="kpi"><b class="num">${rate}%</b><span>Savings rate</span></div><div class="kpi"><b class="num">${rs(ms.length?spent/ms.length:0)}</b><span>Avg spend / month</span></div>`;
