@@ -81,6 +81,8 @@ label.f{display:grid;gap:4px;font-size:13px;color:var(--mute)}
 .it .nm{flex:1;line-height:1.25}
 .it .nm small{display:block;font-size:12px;color:var(--mute)}
 .it .amt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.amtbtn{background:none;border:0;padding:6px 4px;border-radius:8px;min-height:36px}.amtbtn:hover{background:var(--soft)}.amtbtn .pen{font-size:11px;color:var(--mute)}
+.qa{display:flex;flex-wrap:wrap;gap:6px}.qa button{border:1px solid var(--glb);background:var(--glass);border-radius:99px;padding:6px 12px;min-height:36px;font-size:14px}
 .pill{font-size:12px;border-radius:99px;padding:4px 10px;border:1px solid var(--glb);background:var(--glass);min-height:30px;white-space:nowrap}
 .pill.on{background:var(--amber);color:#1b1200;border-color:var(--amber)}
 .tag{display:inline-block;font-size:11px;border-radius:99px;padding:1px 7px;background:var(--soft);color:var(--mute);margin-left:4px}
@@ -170,7 +172,7 @@ nav.tabs button.on{color:var(--deep)}
  .top h1{font-size:26px}
  .grid2.on{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 18px;align-items:start}
  .grid2>.full{grid-column:1/-1}
- .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
  .addbig{right:32px;bottom:32px}
  .toast{bottom:40px;left:calc(50% + 138px)}
  .modal{align-items:center}.sheet{border-radius:20px}
@@ -192,7 +194,7 @@ nav.tabs button.on{color:var(--deep)}
     <div class="mbar full"><button class="iconbtn" id="mPrev" aria-label="Previous month">‹</button><h2 id="mLabel">Month<small id="mSub"></small></h2><button class="iconbtn" id="mNext" aria-label="Next month">›</button></div>
     <div>
       <div class="card hero">
-        <div class="lbl">Pocket money left</div>
+        <div class="lbl" style="display:flex;justify-content:space-between;align-items:center">Pocket money left <button class="pill" id="pocketEdit" style="background:rgba(255,255,255,.18);color:#fff;border-color:rgba(255,255,255,.3)">✎ Budget <span id="pocketAmt"></span></button></div>
         <div class="big num" id="left">₹0</div>
         <div class="track"><i id="leftBar" style="width:0"></i></div>
         <div class="row3"><div>Spent<b class="num" id="spent">₹0</b></div><div>Per day left<b class="num" id="perDay">₹0</b></div><div>Days left<b class="num" id="daysLeft">0</b></div></div>
@@ -434,7 +436,7 @@ function renderMonth(){
   const left=c.pocketBudget-c.spentPocket,dim=daysIn(cur),dl=isNow?dim-parse(t).getDate()+1:(cur>ymOf(t)?dim:0);
   $("left").textContent=rs(left);$("left").classList.toggle("neg",left<0);
   $("leftBar").style.width=(c.pocketBudget?Math.max(0,Math.min(100,left/c.pocketBudget*100)):0)+"%";
-  $("spent").textContent=rs(c.spentPocket);$("daysLeft").textContent=dl;
+  $("spent").textContent=rs(c.spentPocket);$("pocketAmt").textContent=rs(c.pocketBudget);$("daysLeft").textContent=dl;
   $("perDay").textContent=dl?rs(Math.max(0,left)/dl):"—";
   $("salTxt").textContent=rs(c.salary);
   const parts=["bill","home","sip","ef","pocket","other"].filter(k=>c.byKind[k]);
@@ -452,7 +454,7 @@ function renderMonth(){
     return `<div class="it ${st.done&&!st.skip?"done":""} ${st.skip?"skip":""}">
       <button class="chk" data-ck="${esc(it.id)}" aria-label="Mark done" ${st.skip?"disabled":""}>${st.done&&!st.skip?"✓":""}</button>
       <div class="nm">${esc(it.name)}${it.optional?'<span class="tag">optional</span>':""}<small>${esc(sub)}</small></div>
-      <span class="amt">${rs(it.amt+extra)}</span>
+      <button class="amt amtbtn" data-edit="${esc(it.id)}" ${st.skip?"disabled":""} aria-label="Change amount for this month">${rs(it.amt+extra)} <span class="pen">✎</span></button>
       ${it.optional?`<button class="pill ${st.skip?"on":""}" data-skip="${esc(it.id)}">${st.skip?"Change":"Skip"}</button>`:""}</div>`}).join("");
   const doneN=m.plan.filter(it=>(m.st[it.id]||{}).done||(m.st[it.id]||{}).skip).length;
   $("ckTxt").textContent=doneN+" / "+m.plan.length;
@@ -467,6 +469,7 @@ function renderMonth(){
 $("mPrev").onclick=()=>{cur=addM(cur,-1);renderMonth()};
 $("mNext").onclick=()=>{cur=addM(cur,1);renderMonth()};
 $("checklist").addEventListener("click",e=>{
+  const ed=e.target.closest("[data-edit]");if(ed){editAmt(ed.dataset.edit);return}
   const b=e.target.closest("[data-ck],[data-skip]");if(!b)return;
   const m=month(cur,true),id=b.dataset.ck||b.dataset.skip,st=m.st[id]=m.st[id]||{};
   if(b.dataset.ck){st.done=!st.done;if(st.done&&navigator.vibrate)try{navigator.vibrate(15)}catch(x){}}
@@ -500,6 +503,32 @@ function openAdd(){
     const c=calc(ym);if(c.spentPocket>c.pocketBudget)toast("Over pocket budget by "+rs(c.spentPocket-c.pocketBudget)+" — it'll come from savings");else toast("Saved · "+rs(c.pocketBudget-c.spentPocket)+" pocket money left")};
   $("xOk").onclick=ok;$("xAmt").addEventListener("keydown",e=>{if(e.key==="Enter")ok()});
 }
+function editAmt(id){
+  const m=month(cur,true),it=m.plan.find(i=>i.id===id);if(!it)return;
+  const old=it.amt,isPocket=it.kind==="pocket";
+  const bal=m.plan.filter(i=>i.id!==id&&["ef","home","sip"].includes(i.kind)&&!(m.st[i.id]||{}).skip);
+  const quick=isPocket?[500,800,1000,1500,2000,3000]:[];
+  $("sheet").innerHTML=`<h3>${esc(it.name)} · ${mName(cur)}</h3>
+   <p class="note" style="margin:0">Changes this month only. Your usual amount is ${rs((set().items.find(i=>i.id===id)||it).amt)}.</p>
+   <input class="inp amtin" id="eAmt" type="number" inputmode="numeric" value="${old}" aria-label="Amount">
+   ${quick.length?`<div class="qa">${quick.map(q=>`<button type="button" data-q="${q}">${rs(q)}</button>`).join("")}</div>`:""}
+   <label class="f">Balance the difference using<select id="eBal"><option value="">Don't adjust anything</option>${bal.map(b=>`<option value="${esc(b.id)}">${esc(b.name)} (${rs(b.amt)})</option>`).join("")}</select></label>
+   <p class="note" id="eMsg" style="margin:0"></p>
+   <label class="toggle"><input type="checkbox" id="eDef"> Make this my usual amount for future months</label>
+   <div class="acts"><button class="btn alt" id="eNo">Cancel</button><button class="btn" id="eOk">Save</button></div>`;
+  $("modal").classList.add("on");
+  const msg=()=>{const v=num($("eAmt").value),d=v-old,bid=$("eBal").value,b=m.plan.find(i=>i.id===bid);
+    $("eMsg").innerHTML=!d?"":b?(b.amt-d<0?`<b style="color:var(--coral)">${esc(b.name)} can't go below ₹0.</b>`:`${esc(b.name)} becomes <b>${rs(b.amt-d)}</b> this month.`):(d>0?`<b style="color:var(--coral)">Your plan will be ${rs(d)} more than salary.</b>`:`${rs(-d)} will stay unplanned.`)};
+  $("eAmt").addEventListener("input",msg);$("eBal").onchange=msg;
+  $("sheet").querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{$("eAmt").value=b.dataset.q;msg()});
+  $("eNo").onclick=closeSheet;
+  $("eOk").onclick=()=>{const v=num($("eAmt").value),d=v-old,b=m.plan.find(i=>i.id===$("eBal").value);
+    if(b&&b.amt-d<0){$("eAmt").focus();return}
+    it.amt=v;if(b)b.amt-=d;
+    if($("eDef").checked){const s=ensureSet(),si=s.items.find(i=>i.id===id);if(si)si.amt=v;if(b){const sb2=s.items.find(i=>i.id===b.id);if(sb2)sb2.amt=b.amt}writeDoc("money")}
+    writeDoc("x-"+cur);closeSheet();renderAll();toast(esc(it.name)+" set to "+rs(v)+(b?" · "+esc(b.name)+" "+rs(b.amt):""))};
+  msg();setTimeout(()=>$("eAmt").select(),60);
+}
 function skipSheet(id){
   const m=month(cur,true),it=m.plan.find(i=>i.id===id),st=m.st[id]=m.st[id]||{};if(!it)return;
   const opts=[["pocket","🛍️","Pocket money","Spend it this month"],["home","🏠","Send home","Add it to this month's home transfer"],["ef","🛟","Emergency fund","Keep it safe"],["sip","📈","SIP","Invest it this month"],["free","⏳","Decide later","Leave it unassigned for now"]];
@@ -515,6 +544,7 @@ function skipSheet(id){
 function closeSheet(){$("modal").classList.remove("on")}
 $("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeSheet()});
 $("addBig").onclick=openAdd;
+$("pocketEdit").onclick=()=>{const m=view(cur),p=m.plan.find(i=>i.kind==="pocket");if(p)editAmt(p.id);else toast("Add a Pocket money item in Plan first")};
 
 /* ---------- savings ---------- */
 function renderSave(){
@@ -541,11 +571,16 @@ function calcSip(){
 /* ---------- insights ---------- */
 function hrow(l,c,v,mx,r){return `<div class="hrow"><span>${l}</span><div class="hb"><i style="width:${mx?Math.round(v/mx*100):0}%;background:${c}"></i></div><span class="n">${r}</span></div>`}
 function renderIns(){
-  const ms=Object.keys(S.months).sort();let home=0,saved=0,spent=0,sal=0;
+  const ms=Object.keys(S.months).sort();let home=0,saved=0,spent=0,sal=0,efS=0,sipS=0;
   const rows=ms.map(ym=>{const m=S.months[ym],c=calc(ym);const h=c.home;
-    home+=h;saved+=c.saved;spent+=c.spentPocket+c.spentEf;sal+=c.salary;return{ym,c,h}});
+    home+=h;saved+=c.saved;efS+=c.done_ef||0;sipS+=c.done_sip||0;spent+=c.spentPocket+c.spentEf;sal+=c.salary;return{ym,c,h}});
   const rate=sal?Math.round(saved/sal*100):0;
-  $("iK").innerHTML=`<div class="kpi"><b class="num">${rs(home)}</b><span>Sent home (ticked)</span></div><div class="kpi"><b class="num">${rs(saved)}</b><span>Saved (SIP + emergency)</span></div><div class="kpi"><b class="num">${rate}%</b><span>Savings rate</span></div><div class="kpi"><b class="num">${rs(ms.length?spent/ms.length:0)}</b><span>Avg spend / month</span></div>`;
+  $("iK").innerHTML=`<div class="kpi"><b class="num">${rs(home)}</b><span>Sent home</span></div>
+   <div class="kpi"><b class="num" style="color:var(--ok)">${rs(efS)}</b><span>Saved (emergency fund)</span></div>
+   <div class="kpi"><b class="num" style="color:var(--deep2)">${rs(sipS)}</b><span>SIP invested</span></div>
+   <div class="kpi"><b class="num">${rs(saved)}</b><span>Total saved (SIP + emergency)</span></div>
+   <div class="kpi"><b class="num">${rate}%</b><span>Savings rate</span></div>
+   <div class="kpi"><b class="num">${rs(ms.length?spent/ms.length:0)}</b><span>Avg spend / month</span></div>`;
   const c=calc(cur),ins=[];
   if(!ms.length)ins.push("Start by ticking your salary-day checklist and adding expenses — insights appear as data builds up.");
   else{
