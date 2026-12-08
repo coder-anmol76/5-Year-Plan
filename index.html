@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#00463c">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<script src="supabase.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -166,6 +167,13 @@ textarea{width:100%;min-height:120px;border:1px solid var(--line);border-radius:
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;background:#14201d;color:#fff;border-radius:12px;padding:10px 12px 10px 16px;display:flex;gap:12px;align-items:center;font-size:15px;z-index:20;transition:opacity .25s,transform .25s;pointer-events:none;max-width:calc(100% - 32px)}
 .toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 .toast button{background:transparent;border:0;color:var(--lime);font-weight:700;min-height:36px;padding:0 6px}
+.auth{position:fixed;inset:0;background:var(--deep);z-index:25;display:none;align-items:center;justify-content:center;padding:20px}
+.auth.on{display:flex}
+.aubox{background:var(--card);color:var(--ink);border-radius:18px;padding:20px;width:100%;max-width:380px;display:grid;gap:10px}
+.aubox h2{font-size:24px}
+.aurow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.auerr{min-height:20px;margin:0;font-size:14px;color:var(--coral)}
+.aulink{background:none;border:0;color:var(--mute);text-decoration:underline;font-size:14px;min-height:40px}
 #fx{position:fixed;inset:0;pointer-events:none;z-index:30;width:100%;height:100%}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -231,7 +239,8 @@ textarea{width:100%;min-height:120px;border:1px solid var(--line);border-radius:
     </div>
     <div class="card">
       <h3 style="font-size:18px">Backup</h3>
-      <p class="note">Your data lives only on this phone. Download a backup once a month — uninstalling the app or clearing Chrome data will erase it.</p>
+      <p class="note" id="acct"></p>
+      <p class="note">Download a backup once a month anyway.</p>
       <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn sm" id="exJson">⬇ JSON backup</button>
         <button class="btn sm alt" id="exCsv">⬇ CSV (Excel)</button>
@@ -277,6 +286,15 @@ textarea{width:100%;min-height:120px;border:1px solid var(--line);border-radius:
   <button data-v="plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M7 19h6a4 4 0 0 0 0-8h-2a4 4 0 0 1 0-8h6"/></svg>5-Year Plan</button>
 </nav>
 
+<div class="auth" id="auth"><form class="aubox" onsubmit="return false">
+  <h2>Sign in to sync</h2>
+  <p class="note">One account keeps your phone and laptop in sync.</p>
+  <input class="inp" id="auEmail" type="email" placeholder="Email" autocomplete="email">
+  <input class="inp" id="auPw" type="password" placeholder="Password (min 6 characters)" autocomplete="current-password">
+  <div class="aurow"><button class="btn" id="auIn" type="button">Sign in</button><button class="btn alt" id="auUp" type="button">Create account</button></div>
+  <p class="auerr" id="auErr"></p>
+  <button class="aulink" id="auSkip" type="button">Use without sync on this device</button>
+</form></div>
 <div class="toast" id="toast"><span id="toastT"></span><button id="toastU">Undo</button></div>
 <canvas id="fx" hidden></canvas>
 <div class="modal" id="modal"><div class="sheet"><h3 id="mdT"></h3><div id="mdB"></div><div class="acts" id="mdA"></div></div></div>
@@ -319,31 +337,123 @@ function setStatus(t){$("status").textContent=t}
 const LS="anmol-planner-v1";
 function lsSave(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 function lsLoad(){try{const r=JSON.parse(localStorage.getItem(LS)||"null");if(r&&r.days)S=r}catch(e){}}
-const writing={},dirty={};
+/* ---------- cloud sync (Supabase) ---------- */
+const SB_URL="https://ausndqskihzlrfigqvta.supabase.co",SB_KEY="sb_publishable_NZtr8qLpir1qsuY-BmaHnQ_vLGdSLiw";
+const APP_URL="https://coder-anmol76.github.io/5-Year-Plan/";
+let sb=null,me=null,pushing=false,lastPull=0;
+const DK="anmol-planner-dirty",UK="anmol-planner-synced-user",SK="anmol-planner-skip-login";
+let dirty=new Set();try{dirty=new Set(JSON.parse(localStorage.getItem(DK)||"[]"))}catch(e){}
+const saveDirty=()=>{try{localStorage.setItem(DK,JSON.stringify([...dirty]))}catch(e){}};
 function docBody(key){
   if(key==="plan")return{plan:S.plan};
   const ym=key.slice(2),days={};
   for(const k in S.days)if(k.startsWith(ym)&&S.days[k].length)days[k]=S.days[k];
   return{days};
 }
-async function writeDoc(key){
-  if(mode!=="db"){lsSave();setStatus("✓ Saved offline");return}
-  if(writing[key]){dirty[key]=true;return}
-  writing[key]=true;setStatus("Saving…");
-  try{await db.collection("data/users/"+uid).doc(key).set(docBody(key));setStatus("✓ Saved")}
-  catch(e){setStatus(e&&e.code==="quota_exceeded"?"Storage full — back up and remove old data":"Couldn't save — check your connection")}
-  writing[key]=false;
-  if(dirty[key]){dirty[key]=false;writeDoc(key)}
-  lsSave();
+function syncStatus(){
+  if(!me)return setStatus(localStorage.getItem(SK)?"Saved on this device · not synced":"Sign in to sync");
+  if(!navigator.onLine)return setStatus("Offline · will sync later");
+  setStatus(dirty.size?"Syncing…":"✓ Synced");
 }
+function writeDoc(key){lsSave();dirty.add(key);saveDirty();syncStatus();push()}
 const saveDay=d=>writeDoc("m-"+d.slice(0,7));
 const savePlan=()=>writeDoc("plan");
-
+async function push(){
+  if(!sb||!me||pushing||!dirty.size||!navigator.onLine)return;
+  pushing=true;
+  try{
+    const keys=[...dirty];
+    const rows=keys.map(k=>({user_id:me.id,key:k,body:docBody(k),updated_at:new Date().toISOString()}));
+    const{error}=await sb.from("planner_docs").upsert(rows,{onConflict:"user_id,key"});
+    if(error)throw error;
+    keys.forEach(k=>{if(JSON.stringify(docBody(k))===JSON.stringify(rows.find(r=>r.key===k).body))dirty.delete(k)});
+    saveDirty();
+  }catch(e){setStatus("Couldn't sync — will retry")}
+  pushing=false;syncStatus();
+  if(dirty.size&&navigator.onLine)setTimeout(push,4000);
+}
+function applyRemote(rows,mergeAll){
+  for(const r of rows){
+    if(dirty.has(r.key)&&!mergeAll)continue;
+    const b=r.body||{};
+    if(r.key==="plan"){if(b.plan&&Array.isArray(b.plan.years)&&(!mergeAll||!S.plan))S.plan=b.plan;continue}
+    if(!/^m-\d{4}-\d{2}$/.test(r.key))continue;
+    const ym=r.key.slice(2),rd=b.days||{};
+    if(mergeAll){
+      for(const d in rd){if(!Array.isArray(rd[d]))continue;const have=new Map((S.days[d]||[]).map(t=>[t.id,t]));
+        rd[d].forEach(t=>{if(t&&t.id&&!have.has(t.id))have.set(t.id,t)});S.days[d]=[...have.values()]}
+    }else{
+      for(const d of Object.keys(S.days))if(d.startsWith(ym))delete S.days[d];
+      for(const d in rd)if(Array.isArray(rd[d])&&rd[d].length)S.days[d]=rd[d];
+    }
+  }
+}
+async function pull(){
+  if(!sb||!me||!navigator.onLine)return;
+  lastPull=Date.now();
+  const{data,error}=await sb.from("planner_docs").select("key,body,updated_at");
+  if(error){setStatus("Couldn't sync — will retry");return}
+  let first=false;try{first=localStorage.getItem(UK)!==me.id}catch(e){}
+  if(first){
+    applyRemote(data,true);
+    const ks=new Set(Object.keys(S.days).map(d=>"m-"+d.slice(0,7)));if(S.plan)ks.add("plan");
+    ks.forEach(k=>dirty.add(k));saveDirty();
+    try{localStorage.setItem(UK,me.id)}catch(e){}
+  }else applyRemote(data,false);
+  lsSave();renderAll();syncStatus();push();
+}
+/* auth screen */
+function showAuth(on,msg){
+  $("auth").classList.toggle("on",on);
+  $("auErr").textContent=msg||"";
+}
+async function authGo(kind){
+  const email=$("auEmail").value.trim(),pw=$("auPw").value;
+  if(!sb)return showAuth(true,"Internet needed to sign in.");
+  if(!/^\S+@\S+\.\S+$/.test(email))return showAuth(true,"Enter a valid email.");
+  if(pw.length<6)return showAuth(true,"Password must be at least 6 characters.");
+  $("auErr").textContent="Please wait…";
+  try{
+    if(kind==="up"){
+      const{data,error}=await sb.auth.signUp({email,password:pw,options:{emailRedirectTo:APP_URL}});
+      if(error)throw error;
+      if(!data.session)return showAuth(true,"Account created ✓ Check your email and tap the confirm link, then come back and Sign in.");
+    }else{
+      const{error}=await sb.auth.signInWithPassword({email,password:pw});
+      if(error)throw error;
+    }
+  }catch(e){showAuth(true,/confirm/i.test(e.message||"")?"Email not confirmed yet — tap the link in your email first.":/invalid/i.test(e.message||"")?"Wrong email or password.":(e.message||"Something went wrong."))}
+}
+function renderAccount(){
+  $("acct").innerHTML=me?`Signed in as <b>${esc(me.email||"")}</b> · syncs phone + laptop <button class="btn sm alt" id="outBtn" style="margin-left:6px">Sign out</button>`:`Not signed in — data stays on this device. <button class="btn sm" id="inBtn" style="margin-left:6px">Sign in to sync</button>`;
+}
 async function init(){
-  lsLoad();mode="local";renderAll();
-  setStatus("✓ Saved offline");
-  try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(e){}
-  if("serviceWorker" in navigator){try{await navigator.serviceWorker.register("./sw.js")}catch(e){}}
+  lsLoad();renderAll();
+  if("serviceWorker" in navigator){try{navigator.serviceWorker.register("./sw.js")}catch(e){}}
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+  $("auIn").onclick=()=>authGo("in");$("auUp").onclick=()=>authGo("up");
+  $("auPw").addEventListener("keydown",e=>{if(e.key==="Enter")authGo("in")});
+  $("auSkip").onclick=()=>{try{localStorage.setItem(SK,"1")}catch(e){}showAuth(false);syncStatus()};
+  $("acct").addEventListener("click",async e=>{
+    if(e.target.id==="inBtn")showAuth(true);
+    if(e.target.id==="outBtn")confirmBox("Sign out?","Your data stays in your account. This device will keep its copy.","Sign out",async()=>{await sb.auth.signOut()});
+  });
+  try{if(window.supabase)sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}})}catch(e){sb=null}
+  if(!sb){renderAccount();syncStatus();return}
+  sb.auth.onAuthStateChange((ev,session)=>{
+    const was=me&&me.id;me=session?session.user:null;renderAccount();
+    if(me){showAuth(false);if(was!==me.id)pull()}
+    else if(!localStorage.getItem(SK))showAuth(true);
+    syncStatus();
+  });
+  const{data}=await sb.auth.getSession();
+  me=data&&data.session?data.session.user:null;renderAccount();
+  if(me)pull();else if(!localStorage.getItem(SK))showAuth(true);
+  syncStatus();
+  const again=()=>{if(document.visibilityState==="visible"&&me&&Date.now()-lastPull>5000){push();pull()}};
+  document.addEventListener("visibilitychange",again);window.addEventListener("focus",again);
+  window.addEventListener("online",()=>{syncStatus();push();pull()});window.addEventListener("offline",syncStatus);
+  setInterval(()=>{if(document.visibilityState==="visible"&&me)pull()},30000);
 }
 
 /* ---------- today ---------- */
