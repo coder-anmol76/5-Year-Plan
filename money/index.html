@@ -215,6 +215,7 @@ nav.tabs button.on{color:var(--deep)}
 
   <!-- SAVINGS -->
   <section class="view grid2" id="v-save">
+    <div class="card full" id="loanCard" hidden><div class="sec"><h3>Loans / EMI</h3><span id="loanTot"></span></div><div id="loanList"></div></div>
     <div>
       <div class="card"><div class="sec"><h3>Emergency fund</h3><span class="num" id="efPct">0%</span></div>
         <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:0"><div class="kpi"><b class="num" id="efBal">₹0</b><span>Saved so far</span></div><div class="kpi"><b class="num" id="efTgt">₹0</b><span>Target (≈3 months of your costs)</span></div></div>
@@ -278,7 +279,11 @@ nav.tabs button.on{color:var(--deep)}
       <p class="note" id="pSum"></p>
     </div>
     <div class="card">
-      <h3 style="font-size:17px">Savings settings</h3>
+      <h3 style="font-size:17px">Loans / EMI</h3>
+      <p class="note">Add a loan and the EMI shows up automatically in each month until it's paid off.</p>
+      <div id="pLoans" style="margin:8px 0"></div>
+      <button class="btn alt sm" id="addLoan">+ Add loan / EMI</button>
+      <h3 style="font-size:17px;margin-top:18px">Savings settings</h3>
       <div class="fg" style="margin-top:10px">
         <label class="f">Emergency fund target<input class="inp" id="sEfT" type="number" inputmode="numeric"></label>
         <label class="f">Emergency fund already saved<input class="inp" id="sEf0" type="number" inputmode="numeric"></label>
@@ -326,7 +331,7 @@ const addM=(ym,n)=>{const d=parse(ym+"-01");d.setMonth(d.getMonth()+n);return d.
 const mName=ym=>MON[+ym.slice(5)-1]+" "+ym.slice(0,4);
 const daysIn=ym=>new Date(+ym.slice(0,4),+ym.slice(5),0).getDate();
 function salaryDay(ym){const d=parse(ym+"-01");if(d.getDay()===0)d.setDate(2);return d}
-const KIND={bill:{n:"Bills",c:"#7b8cff"},home:{n:"Home",c:"#0b5cff"},sip:{n:"SIP",c:"#12b5e5"},ef:{n:"Emergency",c:"#0e9f77"},pocket:{n:"Pocket",c:"#ff5c7a"},other:{n:"Other",c:"#e8a317"}};
+const KIND={bill:{n:"Bills",c:"#7b8cff"},home:{n:"Home",c:"#0b5cff"},sip:{n:"SIP",c:"#12b5e5"},ef:{n:"Emergency",c:"#0e9f77"},pocket:{n:"Pocket",c:"#ff5c7a"},emi:{n:"EMI",c:"#ff8a3d"},other:{n:"Other",c:"#e8a317"}};
 const CATS=[["food","🍔","Food & snacks"],["outing","🎬","Outing"],["travel","🚕","Travel"],["shop","🛍️","Shopping"],["health","💊","Health"],["gift","🎁","Gifts"],["other","🧾","Other"]];
 const CAT=Object.fromEntries(CATS.map(c=>[c[0],{i:c[1],n:c[2]}]));
 const DEF={v:1,salary:35000,efTarget:30000,efStart:0,sipStart:0,sipDay:5,items:[
@@ -344,12 +349,37 @@ const LS="money-matters-v1";
 function lsSave(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 function lsLoad(){try{const r=JSON.parse(localStorage.getItem(LS)||"null");if(r&&r.months)S=r}catch(e){}}
 const set=()=>S.set||JSON.parse(JSON.stringify(DEF));
+/* loans / EMI */
+const loans=()=>set().loans||[];
+function loanDue(l,ym){ // planned EMI for loan l in month ym (assumes earlier months pay as planned)
+  if(!l||ym<l.start)return 0;let rem=l.total;
+  for(let y=l.start;y<ym;y=addM(y,1)){const m=S.months[y],it=m&&m.plan.find(i=>i.loan===l.id);const p=it?it.amt:Math.min(l.monthly,rem);rem-=p;if(rem<=0)return 0}
+  return Math.max(0,Math.min(l.monthly,rem));
+}
+function loanPaid(l){let p=0;for(const ym in S.months){const m=S.months[ym];for(const it of m.plan)if(it.loan===l.id&&(m.st[it.id]||{}).done)p+=it.amt}return p}
+function loanEnd(l){let rem=l.total-loanPaid(l),y=ymOf(TODAY())>l.start?ymOf(TODAY()):l.start;if(rem<=0)return null;
+  for(let i=0;i<240&&rem>0;i++){const m=S.months[y],it=m&&m.plan.find(x=>x.loan===l.id),done=it&&(m.st[it.id]||{}).done;if(!done)rem-=it?it.amt:Math.min(l.monthly,rem);if(rem<=0)return y;y=addM(y,1)}return null}
+function buildPlan(ym){
+  const s=set(),plan=JSON.parse(JSON.stringify(s.items)),emis=[],pause=new Set();let auto=false;
+  let small=0;
+  for(const l of loans()){const a=loanDue(l,ym);if(a>0){emis.push({id:"emi-"+l.id,name:"EMI · "+l.name,amt:a,kind:"emi",loan:l.id});
+    if(a>=l.monthly){(l.pause||[]).forEach(k=>pause.add(k));if(l.autoPocket)auto=true}else small+=a}}
+  if(emis.length&&!pause.size){ // only a small final payment: take it from home → emergency → SIP → pocket
+    for(const k of ["home","ef","sip","pocket"]){const it=plan.find(i=>i.kind===k);if(!it||!small)continue;const cut=Math.min(it.amt,small);it.amt-=cut;small-=cut;if(cut)it.note="−"+cut+" for last EMI"}
+  }
+  if(emis.length){
+    for(const it of plan)if(pause.has(it.kind)){it.amt=0;it.paused=true}
+    const at=Math.max(0,plan.findIndex(i=>i.kind!=="bill"));plan.splice(at,0,...emis);
+    if(auto){const p=plan.find(i=>i.kind==="pocket");if(p){const other=plan.filter(i=>i!==p&&!i.optional).reduce((a,b)=>a+b.amt,0);p.amt=Math.max(0,s.salary-other-plan.filter(i=>i.optional).reduce((a,b)=>a+b.amt,0));p.auto=true}}
+  }
+  return plan;
+}
 function month(ym,create){
   let m=S.months[ym];
-  if(!m&&create){m=S.months[ym]={salary:set().salary,plan:JSON.parse(JSON.stringify(set().items)),st:{},exp:[]};writeDoc("x-"+ym)}
+  if(!m&&create){m=S.months[ym]={salary:set().salary,plan:buildPlan(ym),st:{},exp:[]};writeDoc("x-"+ym)}
   return m||null;
 }
-const view=ym=>month(ym,false)||{salary:set().salary,plan:set().items,st:{},exp:[],ghost:true};
+const view=ym=>month(ym,false)||{salary:set().salary,plan:buildPlan(ym),st:{},exp:[],ghost:true};
 
 /* ---------- sync (same personal key as the planner) ---------- */
 const SB_URL="https://ausndqskihzlrfigqvta.supabase.co",SB_KEY="sb_publishable_NZtr8qLpir1qsuY-BmaHnQ_vLGdSLiw";
@@ -439,7 +469,7 @@ function renderMonth(){
   $("spent").textContent=rs(c.spentPocket);$("pocketAmt").textContent=rs(c.pocketBudget);$("daysLeft").textContent=dl;
   $("perDay").textContent=dl?rs(Math.max(0,left)/dl):"—";
   $("salTxt").textContent=rs(c.salary);
-  const parts=["bill","home","sip","ef","pocket","other"].filter(k=>c.byKind[k]);
+  const parts=["bill","emi","home","sip","ef","pocket","other"].filter(k=>c.byKind[k]);
   $("split").innerHTML=parts.map(k=>`<i style="width:${(c.byKind[k]/Math.max(c.salary,1)*100).toFixed(2)}%;background:${KIND[k].c}" title="${KIND[k].n}"></i>`).join("");
   $("splitLeg").innerHTML=parts.map(k=>`<span><i class="dot" style="background:${KIND[k].c}"></i>${KIND[k].n} ${rs(c.byKind[k])}</span>`).join("");
   $("unalloc").innerHTML=c.unalloc===0?"Every rupee has a job ✓":c.unalloc>0?(m.plan.some(i=>(m.st[i.id]||{}).skip&&(m.st[i.id]||{}).to==="free")?`<b>${rs(c.unalloc)}</b> kept aside from a skipped item — tap <b>Change</b> on it when you decide.`:`<b>${rs(c.unalloc)}</b> not planned yet — add it to savings in Plan.`):`<b style="color:var(--coral)">Plan is ${rs(-c.unalloc)} more than salary</b> — reduce something in Plan.`;
@@ -448,10 +478,11 @@ function renderMonth(){
   const mvv=moved(m);
   $("checklist").innerHTML=m.plan.map(it=>{const st=m.st[it.id]||{},k=KIND[it.kind]||KIND.other;
     const tgt=firstOf(m,it.kind),extra=tgt&&tgt.id===it.id?(mvv.mv[it.kind]||0):0,from=extra?mvv.src[it.kind].map(x=>x.name.split(" ")[0]).join(", "):"";
-    let sub=it.kind==="sip"?`Due on the ${sipDay}th`:it.kind==="pocket"?"Spend tracker below":k.n;
+    let sub=it.paused?"Paused this month (EMI)":it.kind==="emi"?"Loan repayment":it.kind==="sip"?`Due on the ${sipDay}th`:it.kind==="pocket"?(it.auto?"Whatever is left after EMI & bills":"Spend tracker below"):k.n;
     if(extra)sub=`${rs(it.amt)} + ${rs(extra)} from ${from}`;
+    if(it.note&&!extra)sub=`Reduced by ${rs(+it.note.slice(1).split(" ")[0])} for the last EMI`;
     if(st.skip)sub=(st.to==="free"?"Skipped · money not assigned yet":"Skipped → "+MOVE[MOVE[st.to]?st.to:"ef"]);
-    return `<div class="it ${st.done&&!st.skip?"done":""} ${st.skip?"skip":""}">
+    return `<div class="it ${st.done&&!st.skip?"done":""} ${st.skip?"skip":""}" ${it.paused&&!it.amt?'style="opacity:.5"':""}>
       <button class="chk" data-ck="${esc(it.id)}" aria-label="Mark done" ${st.skip?"disabled":""}>${st.done&&!st.skip?"✓":""}</button>
       <div class="nm">${esc(it.name)}${it.optional?'<span class="tag">optional</span>':""}<small>${esc(sub)}</small></div>
       <button class="amt amtbtn" data-edit="${esc(it.id)}" ${st.skip?"disabled":""} aria-label="Change amount for this month">${rs(it.amt+extra)} <span class="pen">✎</span></button>
@@ -529,6 +560,43 @@ function editAmt(id){
     writeDoc("x-"+cur);closeSheet();renderAll();toast(esc(it.name)+" set to "+rs(v)+(b?" · "+esc(b.name)+" "+rs(b.amt):""))};
   msg();setTimeout(()=>$("eAmt").select(),60);
 }
+function loanSheet(id){
+  const s=ensureSet();s.loans=s.loans||[];const l=s.loans.find(x=>x.id===id)||{id:uid(),name:"",total:0,monthly:0,start:addM(ymOf(TODAY()),1),pause:["sip","home","ef"],autoPocket:true};
+  const isNew=!s.loans.includes(l),pz=new Set(l.pause||[]);
+  const ms=[];for(let i=-1;i<13;i++)ms.push(addM(ymOf(TODAY()),i));
+  $("sheet").innerHTML=`<h3>${isNew?"Add loan / EMI":"Edit loan"}</h3>
+   <label class="f">Name<input class="inp" id="lName" placeholder="e.g. Phone EMI" maxlength="30" value="${esc(l.name)}"></label>
+   <div class="fg"><label class="f">Total outstanding (₹)<input class="inp" id="lTot" type="number" inputmode="numeric" value="${l.total||""}"></label>
+   <label class="f">Pay per month (₹)<input class="inp" id="lMon" type="number" inputmode="numeric" value="${l.monthly||""}"></label></div>
+   <label class="f">First payment from salary of<select id="lStart">${ms.map(m=>`<option value="${m}" ${m===l.start?"selected":""}>${mName(m)}</option>`).join("")}</select></label>
+   <div class="note" style="margin:0">While this EMI runs, pause:</div>
+   <div class="qa">${[["sip","SIP"],["home","Send home"],["ef","Emergency fund"]].map(([k,n])=>`<label class="toggle"><input type="checkbox" data-pz="${k}" ${pz.has(k)?"checked":""}> ${n}</label>`).join("")}</div>
+   <label class="toggle"><input type="checkbox" id="lAuto" ${l.autoPocket?"checked":""}> Put whatever is left into pocket money</label>
+   <p class="note" id="lMsg" style="margin:0"></p>
+   <div class="acts">${isNew?"":'<button class="btn danger" id="lDel">Delete</button>'}<button class="btn alt" id="lNo">Cancel</button><button class="btn" id="lOk">Save</button></div>`;
+  $("modal").classList.add("on");
+  const msg=()=>{const t=num($("lTot").value),mo=num($("lMon").value);$("lMsg").innerHTML=t&&mo?`Paid off in <b>${Math.ceil(t/mo)} months</b>${t%mo?` (last payment ${rs(t%mo)})`:""}.`:""};
+  ["lTot","lMon"].forEach(i=>$(i).addEventListener("input",msg));msg();
+  $("lNo").onclick=closeSheet;
+  if(!isNew)$("lDel").onclick=()=>{s.loans=s.loans.filter(x=>x.id!==l.id);closeSheet();applyPlan();toast("Loan removed")};
+  $("lOk").onclick=()=>{const n=$("lName").value.trim(),t=num($("lTot").value),mo=num($("lMon").value);
+    if(!n||!t||!mo){toast("Fill name, total and monthly amount");return}
+    Object.assign(l,{name:n.slice(0,30),total:t,monthly:mo,start:$("lStart").value,autoPocket:$("lAuto").checked,pause:[...$("sheet").querySelectorAll("[data-pz]")].filter(x=>x.checked).map(x=>x.dataset.pz)});
+    if(isNew)s.loans.push(l);closeSheet();applyPlan();toast(isNew?"Loan added":"Loan updated")};
+}
+function renderLoans(){
+  const L=loans();
+  $("pLoans").innerHTML=L.length?L.map(l=>{const paid=loanPaid(l);return `<div class="it"><div class="nm">${esc(l.name)}<small>${rs(l.monthly)}/month from ${mName(l.start)} · ${rs(Math.max(0,l.total-paid))} left</small></div><button class="pill" data-loan="${esc(l.id)}">Edit</button></div>`}).join(""):`<div class="note">No loans. 🎉</div>`;
+  $("loanCard").hidden=!L.length;
+  let left=0;
+  $("loanList").innerHTML=L.map(l=>{const paid=loanPaid(l),rem=Math.max(0,l.total-paid),p=Math.min(100,paid/l.total*100),end=loanEnd(l);left+=rem;
+    return `<div style="margin-bottom:12px"><div class="sec" style="margin:0"><b>${esc(l.name)}</b><span class="num">${rs(paid)} / ${rs(l.total)}</span></div>
+     <div class="pbar ok"><i style="width:${p}%"></i></div>
+     <p class="note" style="margin:0">${rem?`${rs(rem)} left · ${rs(l.monthly)}/month · ${end?"done by "+mName(end):""}`:"Paid off 🎉"}</p></div>`}).join("");
+  $("loanTot").textContent=left?rs(left)+" left":"";
+}
+$("addLoan").onclick=()=>loanSheet(null);
+$("pLoans").addEventListener("click",e=>{const b=e.target.closest("[data-loan]");if(b)loanSheet(b.dataset.loan)});
 function skipSheet(id){
   const m=month(cur,true),it=m.plan.find(i=>i.id===id),st=m.st[id]=m.st[id]||{};if(!it)return;
   const opts=[["pocket","🛍️","Pocket money","Spend it this month"],["home","🏠","Send home","Add it to this month's home transfer"],["ef","🛟","Emergency fund","Keep it safe"],["sip","📈","SIP","Invest it this month"],["free","⏳","Decide later","Leave it unassigned for now"]];
@@ -580,6 +648,7 @@ function renderIns(){
    <div class="kpi"><b class="num" style="color:var(--deep2)">${rs(sipS)}</b><span>SIP invested</span></div>
    <div class="kpi"><b class="num">${rs(saved)}</b><span>Total saved (SIP + emergency)</span></div>
    <div class="kpi"><b class="num">${rate}%</b><span>Savings rate</span></div>
+   ${loans().length?`<div class="kpi"><b class="num" style="color:#ff8a3d">${rs(loans().reduce((a,l)=>a+loanPaid(l),0))}</b><span>EMI paid</span></div>`:""}
    <div class="kpi"><b class="num">${rs(ms.length?spent/ms.length:0)}</b><span>Avg spend / month</span></div>`;
   const c=calc(cur),ins=[];
   if(!ms.length)ins.push("Start by ticking your salary-day checklist and adding expenses — insights appear as data builds up.");
@@ -637,7 +706,7 @@ function renderPlan(){
   const s=set();draft=draft||JSON.parse(JSON.stringify(s.items));
   $("pSal").value=s.salary;
   $("pItems").innerHTML=draft.map((it,i)=>`<div class="pi"><input class="inp" data-pn="${i}" value="${esc(it.name)}" aria-label="Name"><input class="inp" data-pa="${i}" type="number" inputmode="numeric" value="${it.amt}" aria-label="Amount"><button class="del" data-pd="${i}" aria-label="Remove">✕</button>
-    <select data-pk="${i}" aria-label="Type" style="grid-column:1/2;height:36px;font-size:13px">${Object.entries(KIND).map(([k,v])=>`<option value="${k}" ${k===it.kind?"selected":""}>${v.n}</option>`).join("")}</select>
+    <select data-pk="${i}" aria-label="Type" style="grid-column:1/2;height:36px;font-size:13px">${Object.entries(KIND).filter(([k])=>k!=="emi").map(([k,v])=>`<option value="${k}" ${k===it.kind?"selected":""}>${v.n}</option>`).join("")}</select>
     <label class="toggle" style="grid-column:2/4;font-size:13px"><input type="checkbox" data-po="${i}" ${it.optional?"checked":""}> optional</label></div>`).join("");
   pSum();
   $("sEfT").value=s.efTarget;$("sEf0").value=s.efStart||0;$("sSip0").value=s.sipStart||0;$("sSipDay").value=s.sipDay||5;
@@ -654,7 +723,7 @@ $("pSal").addEventListener("input",pSum);
 $("pAdd").onclick=()=>{draft.push({id:uid(),name:"New item",amt:0,kind:"other"});renderPlan()};
 function applyPlan(){
   const s=ensureSet(),ym=ymOf(TODAY());
-  for(const k of Object.keys(S.months))if(k>=ym){const m=S.months[k];m.salary=s.salary;m.plan=JSON.parse(JSON.stringify(s.items));writeDoc("x-"+k)}
+  for(const k of Object.keys(S.months).sort())if(k>=ym){const m=S.months[k];m.salary=s.salary;m.plan=buildPlan(k);writeDoc("x-"+k)}
   writeDoc("money");draft=null;renderAll();
 }
 $("pSave").onclick=()=>{const s=ensureSet();s.salary=num($("pSal").value);s.items=draft.filter(i=>i.name.trim()).map(i=>({...i,amt:num(i.amt)}));applyPlan();toast("Plan saved")};
@@ -684,7 +753,7 @@ $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b
 function renderAll(){
   const h=new Date().getHours();$("greet").textContent=(h<12?"Good morning":h<17?"Good afternoon":"Good evening")+", Anmol · Money Matters";
   const busy=document.activeElement&&document.activeElement.closest&&document.activeElement.closest("#v-plan,#v-save");
-  renderMonth();renderIns();if(!busy){renderSave();renderPlan()}
+  renderMonth();renderIns();renderLoans();if(!busy){renderSave();renderPlan()}
 }
 applyTheme();
 
