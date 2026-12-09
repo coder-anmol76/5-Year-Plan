@@ -747,7 +747,7 @@ function renderToday(){
   const t=TODAY();
   $("dLabel").textContent=cur===t?"Today":cur===addD(t,-1)?"Yesterday":cur===addD(t,1)?"Tomorrow":nice(cur).replace(/ \d{4}$/,"");
   const ALL=S.days[cur]||[];
-  const present=CATS;
+  const present=[...CATS].sort((a,b)=>{const na=ALL.filter(x=>x.cat===a[0]).length,nb=ALL.filter(x=>x.cat===b[0]).length;return (nb>0)-(na>0)||nb-na});
   if(fcat!=="all"&&!CAT[fcat])fcat="all";
   const L=fcat==="all"?ALL:ALL.filter(x=>x.cat===fcat),done=L.filter(x=>x.done).length,p=L.length?Math.round(done/L.length*100):0;
   $("pTxt").textContent=(fcat==="all"?"":(CAT[fcat]||{}).n+": ")+done+" / "+L.length+" done";$("pPct").textContent=p+"%";$("pBar").style.width=p+"%";
