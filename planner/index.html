@@ -215,6 +215,12 @@ nav.tabs{background:var(--glass);border-top:1px solid var(--glb)}
 .btn.alt{box-shadow:none}
 .modal{background:rgba(5,12,35,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .side,.brand{display:none}
+.fchips{display:flex;gap:6px;overflow-x:auto;margin:0 0 10px;padding-bottom:2px;scrollbar-width:none}
+.fchips::-webkit-scrollbar{display:none}
+.fchips button{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:0 13px;border-radius:99px;border:1px solid var(--glb);background:var(--glass);font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap}
+.fchips button span{font-weight:500;color:var(--mute);font-size:12px}
+.fchips button.on{background:linear-gradient(135deg,var(--deep),#2f7bff);color:#fff;border-color:transparent}
+.fchips button.on span{color:#dbe8ff}
 .cc{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(5,10,30,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .cc.on{display:flex;animation:vin .3s ease}
 .ccbox{width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:22px;padding:18px;background:light-dark(rgba(255,255,255,.92),rgba(14,20,40,.94));border:1px solid var(--glb);box-shadow:0 20px 60px rgba(0,0,0,.35)}
@@ -320,6 +326,7 @@ nav.tabs{background:var(--glass);border-top:1px solid var(--glb)}
     </div>
     <p class="quote" id="quote"></p>
     <div class="prog"><span id="pTxt">0 / 0</span><div class="bar"><i id="pBar" style="width:0"></i></div><span id="pPct">0%</span></div>
+    <div class="fchips" id="fchips" role="group" aria-label="Filter by category"></div>
     <div class="card" id="list"></div>
     <p class="swipehint">Swipe right to complete · swipe left to delete</p>
     <button class="btn alt" id="carry" style="width:100%;font-size:14px">↪ Carry over pending tasks (last 7 days)</button>
@@ -560,6 +567,9 @@ function taskHTML(t,day){
 }
 function sortT(a){const o={H:0,M:1,L:2};return a.slice().sort((x,y)=>(x.done-y.done)||(o[x.pri]-o[y.pri]))}
 let fresh=null,popId=null;
+let fcat="all";try{fcat=localStorage.getItem("planner-filter")||"all"}catch(e){}
+$("fchips").addEventListener("click",e=>{const b=e.target.closest("[data-f]");if(!b)return;fcat=b.dataset.f;try{localStorage.setItem("planner-filter",fcat)}catch(x){}
+  if(fcat!=="all")$("tCat").value=fcat;renderToday()});
 const nowHM=()=>{const d=new Date();return pad(d.getHours())+":"+pad(d.getMinutes())};
 const fmt12=hm=>{let[h,m]=hm.split(":").map(Number);const ap=h>=12?"PM":"AM";h=h%12||12;return h+":"+pad(m)+" "+ap};
 const addMin=(hm,n)=>{let[h,m]=hm.split(":").map(Number);let t=Math.min(23*60+59,h*60+m+n);return pad(Math.floor(t/60))+":"+pad(t%60)};
@@ -734,8 +744,12 @@ swipe($("list"));swipe($("hdList"));
 function renderToday(){
   const t=TODAY();
   $("dLabel").textContent=cur===t?"Today":cur===addD(t,-1)?"Yesterday":cur===addD(t,1)?"Tomorrow":nice(cur).replace(/ \d{4}$/,"");
-  const L=S.days[cur]||[],done=L.filter(x=>x.done).length,p=L.length?Math.round(done/L.length*100):0;
-  $("pTxt").textContent=done+" / "+L.length+" done";$("pPct").textContent=p+"%";$("pBar").style.width=p+"%";
+  const ALL=S.days[cur]||[];
+  const present=CATS.filter(c=>ALL.some(x=>x.cat===c[0]));
+  if(fcat!=="all"&&!present.some(c=>c[0]===fcat)&&ALL.length)fcat="all";
+  const L=fcat==="all"?ALL:ALL.filter(x=>x.cat===fcat),done=L.filter(x=>x.done).length,p=L.length?Math.round(done/L.length*100):0;
+  $("pTxt").textContent=(fcat==="all"?"":(CAT[fcat]||{}).n+": ")+done+" / "+L.length+" done";$("pPct").textContent=p+"%";$("pBar").style.width=p+"%";
+  $("fchips").innerHTML=present.length>1||fcat!=="all"?[`<button data-f="all" class="${fcat==="all"?"on":""}">All <span>${ALL.filter(x=>x.done).length}/${ALL.length}</span></button>`].concat(present.map(c=>{const n=ALL.filter(x=>x.cat===c[0]);return `<button data-f="${c[0]}" class="${fcat===c[0]?"on":""}"><i class="dot" style="background:${c[2]}"></i>${c[1]} <span>${n.filter(x=>x.done).length}/${n.length}</span></button>`})).join(""):"";
   $("list").innerHTML=L.length?sortT(L).map(x=>taskHTML(x,cur)).join(""):`<div class="empty">No tasks for this day.<br>Skip routine chores — add only the tasks that matter.</div>`;
   goalOpts();renderHeader();renderSide();
 }
